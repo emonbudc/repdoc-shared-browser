@@ -34,3 +34,10 @@ app's PostgreSQL database every 5 minutes and on shutdown, and restored
 on boot before Chrome starts. `/healthz` reports the persistent boot
 count, whether a profile was restored, and the last backup time.
 Changing `CDP_TOKEN` makes old backups unreadable.
+
+## CPU-light settings
+
+Desktop framebuffer 1280x800x16, animations/smooth scrolling off
+(reduced-motion forced), renderer processes limited, VNC quality 4 /
+compression 9 with 40ms update defer, and Chrome is frozen (SIGSTOP)
+after 10 idle minutes with no viewer; any view/VNC/CDP request wakes it.

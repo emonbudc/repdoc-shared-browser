@@ -47,7 +47,7 @@ function cdpSend(wsUrl, calls) {
 
 async function setView(mode) {
   const mobile = mode === 'mobile';
-  await new Promise(r => execFile('xrandr', ['--fb', mobile ? '430x932' : '1440x900'],
+  await new Promise(r => execFile('xrandr', ['--fb', mobile ? '430x932' : '1280x800'],
     { env: { ...process.env, DISPLAY: ':99' } }, () => r()));
   const list = await new Promise((resolve, reject) => {
     http.get('http://127.0.0.1:9222/json/list', res => {
@@ -57,7 +57,7 @@ async function setView(mode) {
   });
   const page = list.find(t => t.type === 'page' && t.webSocketDebuggerUrl);
   if (!page) throw new Error('no page target');
-  const calls = mobile ? [
+  const calls = [['Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }], ...(mobile ? [
     ['Emulation.setDeviceMetricsOverride', { width: 412, height: 915, deviceScaleFactor: 2.625, mobile: true }],
     ['Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }],
     ['Network.setUserAgentOverride', { userAgent: MOBILE_UA }],
@@ -65,14 +65,14 @@ async function setView(mode) {
     ['Emulation.clearDeviceMetricsOverride', {}],
     ['Emulation.setTouchEmulationEnabled', { enabled: false }],
     ['Network.setUserAgentOverride', { userAgent: '' }],
-  ];
+  ])];
   try {
     const [win] = await cdpSend(page.webSocketDebuggerUrl,
       [['Browser.getWindowForTarget', { targetId: page.id }]]);
     if (win && win.result && win.result.windowId) {
       calls.push(['Browser.setWindowBounds', {
         windowId: win.result.windowId,
-        bounds: { left: 0, top: 0, width: mobile ? 430 : 1440, height: mobile ? 932 : 900, windowState: 'normal' },
+        bounds: { left: 0, top: 0, width: mobile ? 430 : 1280, height: mobile ? 932 : 800, windowState: 'normal' },
       }]);
     }
   } catch {}
@@ -100,15 +100,40 @@ a small{display:block;font-weight:400;font-size:13px;color:#5a6a82;margin-top:4p
 <a href="/view/desktop">ডেস্কটপ ভিউ<small>Desktop view — বড় স্ক্রিন</small></a>
 </main></body></html>`;
 
+
+// Idle sleep: after 10 minutes with no VNC client and no requests, freeze
+// Chrome (SIGSTOP) so it uses ~0 CPU. Any view/VNC/CDP request wakes it.
+let lastActive = Date.now();
+let vncClients = 0;
+let sleeping = false;
+function chromeSignal(sig) {
+  execFile('pkill', ['-' + sig, '-f', 'google-chrome|/opt/google/chrome'], () => {});
+}
+function wake() {
+  lastActive = Date.now();
+  if (sleeping) { sleeping = false; chromeSignal('CONT'); console.log('idle: Chrome woken'); return true; }
+  return false;
+}
+setInterval(() => {
+  if (!sleeping && vncClients === 0 && Date.now() - lastActive > 10 * 60 * 1000) {
+    sleeping = true;
+    chromeSignal('STOP');
+    console.log('idle: Chrome frozen (SIGSTOP)');
+    backup.backup('idle');
+  }
+}, 60 * 1000);
+
 const server = http.createServer(async (req, res) => {
   const url = req.url.split('?')[0];
+  const woke = url !== '/healthz' ? wake() : false;
+  if (woke) await new Promise(r => setTimeout(r, 800));
   if (url === '/healthz') {
     let persistence = {};
     try { persistence = JSON.parse(fs.readFileSync('/data/persistence.json', 'utf8')); } catch {}
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
       ok: true, boot: read('/data/boot-count', '?'),
-      cdp: CDP_TOKEN ? 'token' : 'closed', view: read('/data/view-mode', 'desktop'),
+      cdp: CDP_TOKEN ? 'token' : 'closed', view: read('/data/view-mode', 'desktop'), sleeping, vncClients,
       persistence: { ...persistence, ...backup.status() },
     }));
     return;
@@ -126,7 +151,7 @@ const server = http.createServer(async (req, res) => {
     }
     try { await setView(url.endsWith('mobile') ? 'mobile' : 'desktop'); }
     catch (e) { console.log('setView failed:', e.message); }
-    res.writeHead(302, { Location: '/vnc.html?autoconnect=true&resize=scale&reconnect=true' });
+    res.writeHead(302, { Location: '/vnc.html?autoconnect=true&resize=scale&reconnect=true&quality=4&compression=9' });
     res.end();
     return;
   }
@@ -148,18 +173,22 @@ server.on('upgrade', (req, socket, head) => {
     proxy.ws(req, socket, head, { target: 'http://127.0.0.1:9222' });
     return;
   }
+  wake();
+  vncClients++;
+  socket.on('close', () => { vncClients = Math.max(0, vncClients - 1); lastActive = Date.now(); });
   proxy.ws(req, socket, head, { target: 'http://127.0.0.1:6081' });
 });
 
 server.listen(PORT, () => console.log('front door on', PORT));
 
 setTimeout(() => backup.backup('boot'), 60000);
-setInterval(() => backup.backup('interval'), 5 * 60 * 1000);
+setInterval(() => { if (!sleeping) backup.backup('interval'); }, 5 * 60 * 1000);
 let shuttingDown = false;
 async function shutdown(sig) {
   if (shuttingDown) return;
   shuttingDown = true;
   console.log(sig, '- backing up profile before exit');
+  if (sleeping) { sleeping = false; chromeSignal('CONT'); }
   await backup.backup('shutdown');
   process.exit(0);
 }

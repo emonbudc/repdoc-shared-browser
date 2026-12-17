@@ -17,23 +17,30 @@ else
 fi
 
 export DISPLAY=:99
-Xvfb :99 -screen 0 1440x900x24 -ac +extension GLX +render -noreset &
+Xvfb :99 -screen 0 1280x800x16 -ac -nolisten tcp +extension GLX +render -noreset &
 sleep 1
 openbox &
 dbus-launch --sh-syntax > /tmp/dbus.env 2>/dev/null && . /tmp/dbus.env
 
 # Chrome with persistent profile. CDP bound to localhost only; the proxy
 # exposes it solely behind the CDP_TOKEN header.
+# CPU-light flags: no animations/smooth scrolling, few renderer processes,
+# no background networking/component updates. Extensions stay enabled.
 google-chrome \
   --no-sandbox --disable-dev-shm-usage --disable-gpu \
   --user-data-dir=/data/profile \
   --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 \
-  --window-size=1440,900 --start-maximized \
+  --window-size=1280,800 --window-position=0,0 \
   --no-first-run --no-default-browser-check \
-  --disable-features=Translate \
+  --force-prefers-reduced-motion --disable-smooth-scrolling \
+  --disable-threaded-animation --disable-threaded-scrolling \
+  --num-raster-threads=1 --renderer-process-limit=2 --process-per-site \
+  --disable-background-networking --disable-component-update \
+  --disable-domain-reliability --no-pings --metrics-recording-only \
+  --disable-features=Translate,MediaRouter,OptimizationHints \
   about:blank &
 
-x11vnc -display :99 -forever -shared -localhost $VNC_AUTH -rfbport 5900 -quiet &
+x11vnc -display :99 -forever -shared -localhost $VNC_AUTH -rfbport 5900 -quiet -wait 40 -defer 40 -ncache 0 &
 websockify --web=/usr/share/novnc 6081 localhost:5900 &
 
 exec node /app/proxy.js
