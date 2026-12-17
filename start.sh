@@ -2,9 +2,9 @@
 set -u
 mkdir -p /data/profile /data/downloads /data/uploads "$HOME/.vnc"
 
-# Track boots so profile persistence across redeploys can be verified.
-COUNT=$(cat /data/boot-count 2>/dev/null || echo 0)
-echo $((COUNT + 1)) > /data/boot-count
+# Restore profile from PostgreSQL backup (FlyNode has no persistent volume)
+# and record the persistent boot count. Must run before Chrome starts.
+node /app/restore.js || true
 
 # VNC password comes from env (set by owner via FlyNode private env link).
 # Without it the remote view refuses connections instead of opening publicly.

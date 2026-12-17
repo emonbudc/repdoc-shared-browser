@@ -18,3 +18,19 @@ cookies and extensions stay in the profile.
   behave normally. Owner signs in to Cloudflare/Gmail/GSC himself.
 - `/healthz` reports boot count, used to verify profile persistence
   across redeploys.
+
+## Mobile / Desktop view
+
+Open the app root URL and choose Mobile or Desktop view (password =
+`VNC_PASSWORD`). Mobile mode sets a 412x915 touch viewport with a mobile
+user agent and resizes the window/framebuffer to phone shape; Desktop
+restores 1440x900.
+
+## Persistence
+
+FlyNode containers have no persistent volume, so the Chrome profile is
+backed up encrypted (AES-256-GCM, key derived from `CDP_TOKEN`) to the
+app's PostgreSQL database every 5 minutes and on shutdown, and restored
+on boot before Chrome starts. `/healthz` reports the persistent boot
+count, whether a profile was restored, and the last backup time.
+Changing `CDP_TOKEN` makes old backups unreadable.
